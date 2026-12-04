@@ -1106,11 +1106,13 @@ $('#btn-export').addEventListener('click', exportRange);
 /* ---------------------------------------------------------
  * 12. 초기 진입
  * --------------------------------------------------------- */
-loadNameGrid();
+const nameGridReady = loadNameGrid();
 /* 포털 타일(#admin)로 들어온 경우에만 관리자 화면 자동 진입을 시도한다.
    메이드 출근용 공용 기기에서 누군가의 포털 로그인이 남아 있어도 관리자 화면이 저절로 열리지 않게 하기 위함 */
 if (location.hash === '#admin') {
   (async () => {
+    // 명단 로딩이 끝난 뒤 관리자 화면으로 넘어가야 명단 화면이 관리자 화면을 덮어쓰지 않는다
+    try { await nameGridReady; } catch (e) { /* 명단 실패와 무관하게 관리자 진입은 계속 */ }
     if (admToken()) { showAdmin(); return; }
     if (!(await adminSsoLogin())) showScreen('scr-admin-login');
   })();
