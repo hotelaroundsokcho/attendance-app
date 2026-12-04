@@ -77,6 +77,11 @@ function escapeHtml(s) {
  * 1. 에러 코드 -> 사용자 메시지 매핑 (한영 병기)
  * --------------------------------------------------------- */
 const ERR_MSG = {
+  WRONG_CREDENTIALS: '아이디 또는 비밀번호를 확인해 주세요. / Check your username and password.',
+  LOCKED: '로그인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요. / Too many attempts. Try again in 10 minutes.',
+  SSO_NOT_LINKED: '포털 계정이 출근관리 관리자와 아직 연결되지 않았어요. 아이디·비밀번호로 들어가 주세요. / Portal account not linked yet.',
+  SSO_FORBIDDEN: '포털에서 이 기능을 쓸 수 없는 계정이에요. / This portal account is not allowed here.',
+  SSO_AMBIGUOUS: '포털 계정이 여러 관리자에 연결되어 있어요. 마스터에게 문의해 주세요. / Portal account linked to multiple admins.',
   EMPTY_REQUEST: '요청이 비어 있습니다. 다시 시도해 주세요. / The request was empty. Please try again.',
   UNKNOWN_ACTION: '알 수 없는 요청입니다. / Unknown request.',
   SERVER_ERROR: '서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요. / A server error occurred. Please try again shortly.',
@@ -445,6 +450,24 @@ async function adminLogin() {
   sessionStorage.setItem(CONFIG.ADMIN_ROLE_KEY, data.role || '');
   $('#adm-pw').value = '';
   showAdmin();
+}
+
+/* 직원 포털 로그인 이어받기: 성공하면 true. 포털 로그인이 없거나 실패하면 false (비밀번호 화면 유지) */
+async function adminSsoLogin() {
+  if (!(window.PortalSSO && typeof window.PortalSSO.getIdToken === 'function')) return false;
+  let idToken = null;
+  try { idToken = await window.PortalSSO.getIdToken(); } catch (e) { idToken = null; }
+  if (!idToken) return false;
+  const data = await api({ action: 'adminSsoLogin', idToken }, { msg: '포털 계정 확인 중... Checking portal account...' });
+  if (data && data.success && data.token) {
+    sessionStorage.setItem(CONFIG.ADMIN_TOKEN_KEY, data.token);
+    sessionStorage.setItem(CONFIG.ADMIN_USER_KEY, data.username || '');
+    sessionStorage.setItem(CONFIG.ADMIN_ROLE_KEY, data.role || '');
+    showAdmin();
+    return true;
+  }
+  if (data && data.error && data.error !== 'SSO_BAD_TOKEN' && data.error !== 'SSO_REPLAY') toast(errMsg(data.error));
+  return false;
 }
 
 function adminLogout() {
@@ -1026,7 +1049,7 @@ $('#main-logout').addEventListener('click', () => { currentMaid = null; loadName
 $('#goto-admin').addEventListener('click', async () => {
   if (admToken()) {
     showAdmin();
-  } else {
+  } else if (!(await adminSsoLogin())) {
     showScreen('scr-admin-login');
   }
 });
@@ -1082,3 +1105,11 @@ $('#btn-export').addEventListener('click', exportRange);
  * 12. 초기 진입
  * --------------------------------------------------------- */
 loadNameGrid();
+/* 포털 타일(#admin)로 들어온 경우에만 관리자 화면 자동 진입을 시도한다.
+   메이드 출근용 공용 기기에서 누군가의 포털 로그인이 남아 있어도 관리자 화면이 저절로 열리지 않게 하기 위함 */
+if (location.hash === '#admin') {
+  (async () => {
+    if (admToken()) { showAdmin(); return; }
+    if (!(await adminSsoLogin())) showScreen('scr-admin-login');
+  })();
+}
