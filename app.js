@@ -1117,3 +1117,19 @@ if (location.hash === '#admin') {
     if (!(await adminSsoLogin())) showScreen('scr-admin-login');
   })();
 }
+
+/* 직원 포털 연동: 관리자 화면에서의 조작을 포털에 알리고, 포털이 로그아웃하면 관리자 세션도 닫는다.
+   메이드 출근 화면(관리자 토큰 없음)은 기록하지도, 닫지도 않는다. */
+if (window.HaBridge) {
+  window.HaBridge.init({
+    isActive: function () { return !!admToken(); },
+    onPortalLogout: function () {
+      sessionStorage.removeItem(CONFIG.ADMIN_TOKEN_KEY);
+      sessionStorage.removeItem(CONFIG.ADMIN_USER_KEY);
+      sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
+      $('#whoami').textContent = '';
+      toast('포털에서 로그아웃해서 관리자 화면도 닫았어요. / Signed out from the portal.');
+      showScreen('scr-admin-login');
+    }
+  });
+}
