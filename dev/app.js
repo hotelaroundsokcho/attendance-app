@@ -421,12 +421,16 @@ function admDailyExpired() {
   return C.expired(Number(sessionStorage.getItem(CONFIG.ADMIN_AT_KEY)) || 0, Date.now());
 }
 
+/* 관리자 로그아웃·만료 시 직원 포털로 보낸다. 주소에 ?direct=1 이 있으면 보내지 않는다(비상 접속). 메이드 화면은 이 경로를 쓰지 않는다. */
+function admToPortal(reason) { return !!(window.HaBridge && window.HaBridge.toPortal(reason)); }
+
 function backToLoginOnExpire() {
   sessionStorage.removeItem(CONFIG.ADMIN_TOKEN_KEY);
   sessionStorage.removeItem(CONFIG.ADMIN_USER_KEY);
   sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
   sessionStorage.removeItem(CONFIG.ADMIN_AT_KEY);
   $('#whoami').textContent = '';
+  if (admToPortal('')) return;
   toast(errMsg('SESSION_EXPIRED'));
   showScreen('scr-admin-login');
 }
@@ -486,6 +490,7 @@ function adminLogout() {
   sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
   sessionStorage.removeItem(CONFIG.ADMIN_AT_KEY);
   $('#whoami').textContent = '';
+  if (admToPortal('')) return;
   toast('로그아웃되었습니다. / Signed out.');
   loadNameGrid();
 }
@@ -1144,6 +1149,7 @@ if (window.HaBridge) {
       sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
       sessionStorage.removeItem(CONFIG.ADMIN_AT_KEY);
       $('#whoami').textContent = '';
+      if (admToPortal('')) return;
       toast('포털에서 로그아웃해서 관리자 화면도 닫았어요. / Signed out from the portal.');
       showScreen('scr-admin-login');
     }
@@ -1158,6 +1164,7 @@ function admDailyTick() {
   sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
   sessionStorage.removeItem(CONFIG.ADMIN_AT_KEY);
   $('#whoami').textContent = '';
+  if (admToPortal('cut')) return;
   toast('저녁 8시 30분이 지나 로그아웃했어요. 다시 들어와 주세요. / Signed out after 8:30 PM.');
   showScreen('scr-admin-login');
 }
