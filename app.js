@@ -16,6 +16,7 @@ const CONFIG = {
   ADMIN_TOKEN_KEY: 'attn_admin_token',
   ADMIN_USER_KEY: 'attn_admin_user',
   ADMIN_ROLE_KEY: 'attn_admin_role',
+  ADMIN_AT_KEY: 'attn_admin_at',        // 관리자 로그인 시각(ms). 매일 20:30 만료 판정용
   SLOW_MS: 1200
 };
 
@@ -413,11 +414,18 @@ async function changeLunch(v) {
 function admToken() { return sessionStorage.getItem(CONFIG.ADMIN_TOKEN_KEY) || ''; }
 function admUser() { return sessionStorage.getItem(CONFIG.ADMIN_USER_KEY) || ''; }
 function admRole() { return sessionStorage.getItem(CONFIG.ADMIN_ROLE_KEY) || ''; }
+/* 매일 저녁 8시 30분(한국시간) 만료: 관리자 로그인 시각이 지난 20:30 보다 앞서면 만료. 시각이 없는 이전 세션도 만료로 본다(포털이 유효하면 자동으로 다시 들어온다). */
+function admDailyExpired() {
+  const C = window.HaBridge && window.HaBridge.cutoff;
+  if (!C) return false;
+  return C.expired(Number(sessionStorage.getItem(CONFIG.ADMIN_AT_KEY)) || 0, Date.now());
+}
 
 function backToLoginOnExpire() {
   sessionStorage.removeItem(CONFIG.ADMIN_TOKEN_KEY);
   sessionStorage.removeItem(CONFIG.ADMIN_USER_KEY);
   sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
+  sessionStorage.removeItem(CONFIG.ADMIN_AT_KEY);
   $('#whoami').textContent = '';
   toast(errMsg('SESSION_EXPIRED'));
   showScreen('scr-admin-login');
@@ -448,6 +456,7 @@ async function adminLogin() {
   sessionStorage.setItem(CONFIG.ADMIN_TOKEN_KEY, data.token);
   sessionStorage.setItem(CONFIG.ADMIN_USER_KEY, data.username || username);
   sessionStorage.setItem(CONFIG.ADMIN_ROLE_KEY, data.role || '');
+  sessionStorage.setItem(CONFIG.ADMIN_AT_KEY, String(Date.now()));
   $('#adm-pw').value = '';
   showAdmin();
 }
@@ -463,6 +472,7 @@ async function adminSsoLogin() {
     sessionStorage.setItem(CONFIG.ADMIN_TOKEN_KEY, data.token);
     sessionStorage.setItem(CONFIG.ADMIN_USER_KEY, data.username || '');
     sessionStorage.setItem(CONFIG.ADMIN_ROLE_KEY, data.role || '');
+    sessionStorage.setItem(CONFIG.ADMIN_AT_KEY, String(Date.now()));
     showAdmin();
     return true;
   }
@@ -474,6 +484,7 @@ function adminLogout() {
   sessionStorage.removeItem(CONFIG.ADMIN_TOKEN_KEY);
   sessionStorage.removeItem(CONFIG.ADMIN_USER_KEY);
   sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
+  sessionStorage.removeItem(CONFIG.ADMIN_AT_KEY);
   $('#whoami').textContent = '';
   toast('로그아웃되었습니다. / Signed out.');
   loadNameGrid();
@@ -1113,6 +1124,12 @@ if (location.hash === '#admin') {
   (async () => {
     // 명단 로딩이 끝난 뒤 관리자 화면으로 넘어가야 명단 화면이 관리자 화면을 덮어쓰지 않는다
     try { await nameGridReady; } catch (e) { /* 명단 실패와 무관하게 관리자 진입은 계속 */ }
+    if (admToken() && admDailyExpired()) {
+      sessionStorage.removeItem(CONFIG.ADMIN_TOKEN_KEY);
+      sessionStorage.removeItem(CONFIG.ADMIN_USER_KEY);
+      sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
+      sessionStorage.removeItem(CONFIG.ADMIN_AT_KEY);
+    }
     if (admToken()) { showAdmin(); return; }
     if (!(await adminSsoLogin())) showScreen('scr-admin-login');
   })();
@@ -1127,9 +1144,26 @@ if (window.HaBridge) {
       sessionStorage.removeItem(CONFIG.ADMIN_TOKEN_KEY);
       sessionStorage.removeItem(CONFIG.ADMIN_USER_KEY);
       sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
+      sessionStorage.removeItem(CONFIG.ADMIN_AT_KEY);
       $('#whoami').textContent = '';
       toast('포털에서 로그아웃해서 관리자 화면도 닫았어요. / Signed out from the portal.');
       showScreen('scr-admin-login');
     }
   });
 }
+
+/* 관리자 화면을 켜 둔 채 20:30 이 지나거나 절전에서 깨어난 경우를 잡는다. 메이드 출근 화면(관리자 토큰 없음)은 건드리지 않는다. */
+function admDailyTick() {
+  if (!admToken() || !admDailyExpired()) return;
+  sessionStorage.removeItem(CONFIG.ADMIN_TOKEN_KEY);
+  sessionStorage.removeItem(CONFIG.ADMIN_USER_KEY);
+  sessionStorage.removeItem(CONFIG.ADMIN_ROLE_KEY);
+  sessionStorage.removeItem(CONFIG.ADMIN_AT_KEY);
+  $('#whoami').textContent = '';
+  toast('저녁 8시 30분이 지나 로그아웃했어요. 다시 들어와 주세요. / Signed out after 8:30 PM.');
+  showScreen('scr-admin-login');
+}
+setInterval(admDailyTick, 30000);
+document.addEventListener('visibilitychange', admDailyTick);
+window.addEventListener('focus', admDailyTick);
+window.addEventListener('pageshow', admDailyTick);
