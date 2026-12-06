@@ -95,6 +95,8 @@ const ERR_MSG = {
   ALREADY_REGISTERED: '이미 PIN이 등록되어 있습니다. PIN을 입력해 주세요. / A PIN is already registered. Please enter your PIN.',
   NOT_REGISTERED: '아직 PIN이 등록되지 않았습니다. 먼저 PIN을 만들어 주세요. / No PIN registered yet. Please create your PIN first.',
   WRONG_PIN: 'PIN이 올바르지 않습니다. / Incorrect PIN.',
+  DEVICE_NOT_APPROVED: '이 폰은 아직 승인되지 않았습니다. 스탭에게 새 폰 승인을 요청해 주세요. 요청은 이미 전달되었습니다. / This phone is not approved yet. Please ask staff to approve it. Your request has been sent. / Энэ утас хараахан зөвшөөрөгдөөгүй байна. Ажилтнаас зөвшөөрүүлнэ үү.',
+  DEVICE_REQUIRED: '폰 정보를 읽지 못했습니다. 시크릿 모드를 끄고 다시 열어 주세요. / Could not read this phone. Turn off private mode and open the page again. / Утасны мэдээллийг уншиж чадсангүй. Хувийн горимыг унтрааж дахин нээнэ үү.',
   DEVICE_MISMATCH: '처음 등록한 폰이 아닙니다. 관리자에게 PIN 초기화를 요청해 주세요. / This is not your original phone. Please ask the manager to reset your PIN.',
   ALREADY_CHECKED_IN: '오늘은 이미 출근 처리되었습니다. / You have already checked in today.',
   NOT_CHECKED_IN_TODAY: '오늘 출근 기록이 없습니다. 먼저 출근해 주세요. / No check-in record today. Please check in first.',
@@ -371,7 +373,9 @@ async function doCheckIn() {
   const data = await api({
     action: 'checkIn',
     maidId: currentMaid.maidId,
-    lunch: preLunch || ''
+    lunch: preLunch || '',
+    deviceToken: getDeviceToken(),
+    ua: String(navigator.userAgent || '').slice(0, 120)
   }, { msg: '출근 처리 중... Checking in...' });
   if (data.success) {
     toast('출근이 완료되었습니다! / You are checked in!');
