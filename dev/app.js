@@ -744,12 +744,46 @@ async function loadMaids() {
     const tr = document.createElement('tr');
     tr.innerHTML = '<td>' + escapeHtml(m.name) + '</td><td>' + dateTxt + '</td><td><div class="row-actions">'
       + '<button class="btn small" data-act="restore" data-id="' + m.maidId + '" data-name="' + escapeHtml(m.name) + '">복직<span class="en">Restore</span></button>'
+      + '<button class="btn small" data-act="hksync" data-id="' + m.maidId + '" data-name="' + escapeHtml(m.name) + '">정비계정 중지<span class="en">Suspend HK</span></button>'
       + purgeBtn + '</div></td>';
     gbody.appendChild(tr);
   });
   if (!gone.length) {
     gbody.innerHTML = '<tr><td colspan="3" class="notice">퇴사자가 없습니다. / No departed maids.</td></tr>';
   }
+}
+
+
+/* ---------------------------------------------------------
+ * 정비앱 계정 연동 (퇴사 → 사용 중지, 복직 → 다시 사용). 삭제가 아니라 상태만 바꾼다 (정비 이력 보존).
+ * 출근 명단 처리가 먼저 끝난 뒤에 부른다. 실패해도 출근 쪽 결과는 그대로이고, 같은 요청을 다시 보내도 결과는 같다.
+ * --------------------------------------------------------- */
+const HK_STATE_TXT = {
+  done: { disabled: '정비앱 계정도 사용 중지했어요. / Housekeeping account suspended.', active: '정비앱 계정도 다시 사용할 수 있게 했어요. / Housekeeping account re-enabled.' },
+  same: { disabled: '정비앱 계정은 이미 사용 중지 상태예요. / Housekeeping account was already suspended.', active: '정비앱 계정은 이미 사용 중이에요. / Housekeeping account was already active.' },
+  none: { disabled: '연결된 정비앱 계정이 없어요. / No housekeeping account found.', active: '연결된 정비앱 계정이 없어요. / No housekeeping account found.' }
+};
+const HK_FAIL_TXT = {
+  nosession: '정비앱에 로그인되어 있지 않아요. 다른 탭에서 정비앱에 로그인한 뒤 다시 시도해 주세요. / Please sign in to the housekeeping app (another tab), then retry.',
+  pwchange: '정비앱에서 임시 비밀번호를 먼저 바꿔야 해요. / Change your temporary password in the housekeeping app first.',
+  forbidden: '이 정비앱 계정에는 메이드 계정을 바꿀 권한이 없어요. / Your housekeeping account cannot change maid accounts.',
+  fail: '정비 서버에 연결하지 못했어요. / Could not reach the housekeeping server.'
+};
+async function hkSetStatus(name, status) {
+  if (!window.HKPROV) return { state: 'fail' };
+  try { return await window.HKPROV.setStatusByName(name, status); } catch (e) { return { state: 'fail' }; }
+}
+/* 결과 문구를 돌려준다. 실패하면 '다시 시도할까요?'를 물어, 로그인·네트워크를 고친 뒤 이어서 할 수 있게 한다. */
+async function hkSyncWithRetry(name, status) {
+  for (let tries = 0; tries < 5; tries++) {
+    const r = await hkSetStatus(name, status);
+    if (HK_STATE_TXT[r.state]) return { ok: true, state: r.state, text: HK_STATE_TXT[r.state][status] };
+    const why = HK_FAIL_TXT[r.state] || HK_FAIL_TXT.fail;
+    if (!confirm('[' + name + '] 정비앱 계정 처리에 실패했어요.\n' + why + '\n\n다시 시도할까요? (취소하면 출근 쪽 처리만 완료된 상태로 남습니다)\nRetry?')) {
+      return { ok: false, state: r.state, text: '정비앱 계정은 아직 바뀌지 않았어요. 퇴사자 탭의 [정비계정 중지]로 다시 할 수 있어요. / Housekeeping account NOT changed yet.' };
+    }
+  }
+  return { ok: false, state: 'fail', text: '정비앱 계정은 아직 바뀌지 않았어요. / Housekeeping account NOT changed yet.' };
 }
 
 async function goneRowAction(act, maidId, name) {
@@ -759,8 +793,12 @@ async function goneRowAction(act, maidId, name) {
     if (!data) return;
     if (data.success === false && data.error === 'NAME_EXISTS') { toast('같은 이름의 근무 중 메이드가 이미 있어요. 이름을 먼저 바꿔 주세요. / An active maid with the same name exists.'); return; }
     if (apiFail(data)) return;
-    toast('복직 처리되었습니다. / Restored.');
     loadMaids();
+    const hk = await hkSyncWithRetry(name, 'active');
+    toast('복직 처리되었습니다. / Restored. ' + hk.text);
+  } else if (act === 'hksync') {
+    const hk = await hkSyncWithRetry(name, 'disabled');
+    toast(hk.text);
   } else if (act === 'purge') {
     if (!confirm('[' + name + '] 메이드를 완전삭제할까요?\n- 명단에서 지워지고 되돌릴 수 없어요.\n- 출근 기록은 남지만 이름은 \'퇴사자-번호\'로 바뀝니다.\n- 삭제 직전에 백업 탭이 자동으로 만들어집니다.\nPermanently remove [' + name + ']? This cannot be undone. Attendance records stay with the name anonymized.')) return;
     const typed = prompt('확인을 위해 이름을 그대로 입력해 주세요: ' + name + '\nType the name to confirm: ' + name);
@@ -858,18 +896,27 @@ async function bulkDeleteMaids() {
   showOverlay('일괄 삭제 중... (0/' + checked.length + ') Removing...');
   let okCount = 0;
   const failed = [];
+  const removedNames = [];
   for (let i = 0; i < checked.length; i++) {
     $('.msg', $('#overlay')).textContent = '일괄 삭제 중... (' + (i + 1) + '/' + checked.length + ') Removing...';
     const data = await adminApi({ action: 'adminDeleteMaid', maidId: checked[i].dataset.id }, { silent: true });
-    if (data && data.success) okCount++;
+    if (data && data.success) { okCount++; removedNames.push(checked[i].dataset.name); }
     else failed.push(checked[i].dataset.name);
   }
   hideOverlay();
+  loadMaids();
+
+  // 정비앱 계정은 팝업 없이 한꺼번에 처리하고, 못 바꾼 이름만 모아서 알린다 (퇴사자 탭의 [정비계정 중지]로 다시 할 수 있다)
+  const hkPending = [];
+  for (let i = 0; i < removedNames.length; i++) {
+    const r = await hkSetStatus(removedNames[i], 'disabled');
+    if (!HK_STATE_TXT[r.state]) hkPending.push(removedNames[i]);
+  }
 
   let msg = okCount + '명 삭제 완료. / ' + okCount + ' removed.';
   if (failed.length) msg += ' (실패: ' + failed.join(', ') + ')';
+  if (hkPending.length) msg += ' 정비앱 계정을 아직 못 바꾼 사람: ' + hkPending.join(', ') + ' — 퇴사자 탭의 [정비계정 중지]를 눌러 주세요. / Housekeeping accounts not suspended yet.';
   toast(msg);
-  loadMaids();
 }
 
 async function addMaid() {
@@ -944,8 +991,9 @@ async function maidRowAction(act, maidId, name) {
     const data = await adminApi({ action: 'adminDeleteMaid', maidId }, { msg: '삭제 중... Removing...' });
     if (!data) return;
     if (apiFail(data)) return;
-    toast('삭제되었습니다. / Removed.');
     loadMaids();
+    const hk = await hkSyncWithRetry(name, 'disabled');
+    toast('삭제되었습니다. / Removed. ' + hk.text);
   }
 }
 
