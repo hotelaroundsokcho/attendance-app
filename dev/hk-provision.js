@@ -4,6 +4,8 @@
  * 방식: 두 앱은 같은 도메인이라, 관리자가 이미 정비앱(DEV)에 로그인해 두었으면
  *       그 로그인(localStorage 'hk_auth')으로 정비 서버의 기존 '계정 생성(createAccount)'을 부른다.
  *       정비 서버가 권한(점장·부점장·매니저 이상)과 role=maid 제한, 이름·아이디 중복을 다시 검사한다.
+ * 아이디: 이름에서 만든다(영문·숫자만, 4~20자, 예: Mongolian Erica → mongolianerica). 한글·몽골어 이름처럼
+ *         영문이 모자라 4자가 안 되면 NEED_ID 로 돌려보내 관리자가 직접 적게 한다. 겹치면 숫자(2,3,4)를 붙인다.
  * 비밀번호: 이 화면에서 무작위 임시 비밀번호를 만들고, 정비앱과 같은 방식(아이디를 섞은 SHA-256)으로 암호화해 보낸다.
  *           평문은 관리자 화면에 한 번만 보이고, 첫 로그인 때 정비 서버가 비밀번호 변경을 강제한다.
  * 주의: 시트·서버 설정에는 손대지 않는다. 실패해도 출근 명단 추가는 이미 끝난 상태다(재시도 가능).
@@ -16,7 +18,7 @@
     SESSION_KEY: 'hk_auth',
     PW_ALPHABET: 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789', // 헷갈리는 글자(0 O 1 l I) 제외
     PW_LEN: 10,
-    ID_ALPHABET: 'abcdefghijklmnopqrstuvwxyz0123456789',
+    ID_RE: /^[a-z0-9_]{4,20}$/,
     TRIES: 3
   };
 
@@ -55,18 +57,33 @@
     return res.json();
   }
 
+  /* 이름 → 아이디 후보. 영문·숫자만 남기고 20자로 자른다. 4자 미만이면 '' (직접 입력 필요) */
+  function idFromName(name) {
+    var b = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
+    return HK.ID_RE.test(b) ? b : '';
+  }
+  function withSuffix(base, n) { // 20자를 넘지 않게 뒤를 자르고 숫자를 붙인다
+    return n <= 1 ? base : base.slice(0, 20 - String(n).length) + n;
+  }
+
   /* 반환: { ok:true, id, password } 또는 { ok:false, code, error }
-   * code: NO_SESSION(정비앱 로그인 필요) / NO_CRYPTO / BAD_NAME / NETWORK / 서버가 준 code
+   * code: NO_SESSION(정비앱 로그인 필요) / NEED_ID(아이디를 직접 입력해야 함) / BAD_ID / NO_CRYPTO / BAD_NAME / NETWORK / 서버가 준 code
+   * opts.id: 관리자가 직접 적은 아이디(있으면 그대로 쓰고, 겹쳐도 숫자를 붙이지 않는다)
    */
-  async function provision(name) {
+  async function provision(name, opts) {
     var nm = normName(name);
     if (nm.length < 2) return { ok: false, code: 'BAD_NAME', error: '이름이 너무 짧습니다 / Name is too short' };
     var s = session();
     if (!s) return { ok: false, code: 'NO_SESSION', error: '정비앱(DEV)에 먼저 로그인해 주세요 / Please sign in to the housekeeping app first' };
 
+    var typed = opts && opts.id ? String(opts.id).trim().toLowerCase() : '';
+    var base = typed || idFromName(nm);
+    if (typed && !HK.ID_RE.test(typed)) return { ok: false, code: 'BAD_ID', error: '아이디는 영문 소문자·숫자·밑줄 4~20자예요 / ID: 4-20 chars, a-z 0-9 _' };
+    if (!base) return { ok: false, code: 'NEED_ID', error: '이름에서 영문 아이디를 만들 수 없어요. 직접 적어 주세요 / Please type an ID (a-z, 0-9)' };
+
     var last = null;
-    for (var i = 0; i < HK.TRIES; i++) {
-      var id = 'm' + randomChars(HK.ID_ALPHABET, 7);
+    for (var i = 1; i <= HK.TRIES + 1; i++) {
+      var id = typed ? base : withSuffix(base, i);
       var pw = randomChars(HK.PW_ALPHABET, HK.PW_LEN);
       var r;
       try {
@@ -79,8 +96,8 @@
       }
       if (r && r.ok) return { ok: true, id: id, password: pw, att: r.att || null };
       last = r || { ok: false, error: 'EMPTY' };
-      // 아이디가 우연히 겹친 경우만 다른 아이디로 다시 시도. 그 밖의 실패(권한·이름 중복 등)는 바로 보고.
-      if (String(last.error || '').indexOf('이미 사용 중인 아이디') < 0) break;
+      // 이름에서 만든 아이디가 겹친 경우만 숫자를 붙여 다시 시도. 직접 적은 아이디, 권한, 이름 중복 등은 바로 보고.
+      if (typed || String(last.error || '').indexOf('이미 사용 중인 아이디') < 0) break;
     }
     return { ok: false, code: last.code || 'FAILED', error: last.error || '계정을 만들지 못했습니다 / Could not create the account' };
   }
