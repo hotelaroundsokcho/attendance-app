@@ -102,5 +102,26 @@
     return { ok: false, code: last.code || 'FAILED', error: last.error || '계정을 만들지 못했습니다 / Could not create the account' };
   }
 
-  window.HKPROV = { provision: provision, hasSession: function () { return !!session(); } };
+  /* 퇴사·복직 연동: 이름으로 메이드 정비 계정을 찾아 사용 중지(disabled) / 재활성(active). 삭제가 아니다 (정비 이력 보존).
+   * 반환 state: done(바뀜) / same(이미 그 상태) / none(연결된 정비 계정 없음) / nosession(정비앱 로그인 필요) /
+   *             pwchange(정비앱에서 임시 비밀번호를 먼저 바꿔야 함) / forbidden(권한 없음) / fail(그 밖의 실패, 다시 시도 가능)
+   * 서버가 권한(매니저 이상)·메이드 계정 한정을 다시 검사한다. 같은 요청을 여러 번 보내도 결과는 같다. */
+  async function setStatusByName(name, status) {
+    var nm = normName(name);
+    if (nm.length < 2) return { state: 'fail', error: 'BAD_NAME' };
+    if (status !== 'active' && status !== 'disabled') return { state: 'fail', error: 'BAD_STATUS' };
+    var s = session();
+    if (!s) return { state: 'nosession' };
+    var r;
+    try { r = await post({ action: 'setMaidAccountStatusByName', token: s.token, name: nm, status: status }); }
+    catch (e) { return { state: 'fail', error: 'NETWORK' }; }
+    if (r && r.ok) return { state: r.found === false ? 'none' : (r.unchanged ? 'same' : 'done'), id: r.id || '' };
+    var code = r && r.code;
+    if (code === 'AUTH_REQUIRED') return { state: 'nosession' };
+    if (code === 'MUST_CHANGE_PASSWORD') return { state: 'pwchange' };
+    if (code === 'FORBIDDEN') return { state: 'forbidden' };
+    return { state: 'fail', error: (r && r.error) || 'EMPTY' };
+  }
+
+  window.HKPROV = { provision: provision, setStatusByName: setStatusByName, hasSession: function () { return !!session(); } };
 })();
