@@ -319,6 +319,7 @@ async function enterMain() {
     paintLunchToggle('#lunch-pre', null);
     $('#before-checkin').style.display = 'block';
     $('#after-checkin').style.display = 'none';
+    setHousekeepingLink(false);
     renderPrecheckinNotice(data.lunchLocked);
   }
   showScreen('scr-main');
@@ -342,9 +343,16 @@ function paintLunchToggle(sel, v) {
   });
 }
 
+/* 정비앱 이동 버튼: 출근이 확인된 화면에서만 보인다 (그 밖의 모든 상태에서는 숨김) */
+function setHousekeepingLink(on) {
+  const a = $('#go-housekeeping');
+  if (a) a.hidden = !on;
+}
+
 function renderAfterCheckin(checkInTime, lunch, lunchUpdatedAt, lunchLocked) {
   $('#before-checkin').style.display = 'none';
   $('#after-checkin').style.display = 'block';
+  setHousekeepingLink(true);
   $('#done-time').textContent = checkInTime || '';
   const v = isLunchYes(lunch) ? 'Y' : (isLunchNo(lunch) ? 'N' : null);
   paintLunchToggle('#lunch-post', v);

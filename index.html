@@ -71,6 +71,7 @@ transition:transform .1s ease;
 .btn.ghost .en{display:inline;font-size:.92em}
 .btn.danger{background:var(--red);box-shadow:0 1px 2px rgba(30,22,80,.2),0 8px 16px rgba(179,38,30,.25)}
 .btn.green{background:var(--green);box-shadow:0 1px 2px rgba(30,22,80,.2),0 10px 20px rgba(14,124,90,.28)}
+#go-housekeeping[hidden]{display:none!important}
 .btn.small{width:auto;display:inline-block;padding:8px 16px;font-size:14px;border-radius:14px;min-height:44px;box-shadow:0 1px 2px rgba(30,22,80,.18)}
 .btn:disabled{background:#E4E0F2;color:var(--muted);cursor:default;box-shadow:none}
 input[type=text],input[type=password],input[type=date]{
@@ -347,6 +348,7 @@ body:has(#scr-main.on #after-checkin[style*="block"]) .done-card{background:#fff
 <div class="time" id="done-time"></div>
 <div class="stamp">오늘도 좋은 하루 되세요 · Have a great day 🌊</div>
 </div>
+<a class="btn green" id="go-housekeeping" hidden href="https://hotelaroundsokcho.github.io/housekeeping/" style="display:block;text-align:center;text-decoration:none;margin:0 0 14px">객실 정비 시작<span class="en">Start housekeeping</span><span class="en" lang="mn">Өрөөний цэвэрлэгээ эхлэх</span></a>
 <div class="card">
 <b style="font-size:16px">오늘 점심<span class="en">Today's lunch</span></b>
 <div class="lunch-toggle" id="lunch-post">
