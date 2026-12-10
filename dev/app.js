@@ -804,6 +804,35 @@ async function addMaid() {
   $('#new-maid-name').value = '';
   toast('메이드가 추가되었습니다. / Maid added.');
   loadMaids();
+  // 정비앱 계정도 같이 만든다 (실패해도 출근 명단 추가는 이미 끝났다. 결과 창에서 다시 시도할 수 있다)
+  await provisionHkAccount(name);
+}
+
+/* 정비앱(DEV) 계정 자동 생성 + 결과 안내. 임시 비밀번호는 이 창에서 한 번만 보인다. */
+async function provisionHkAccount(name) {
+  if (!window.HKPROV) return;
+  const r = await window.HKPROV.provision(name);
+  const safeName = escapeHtml(name);
+  if (r && r.ok) {
+    openDetailModal('정비앱 계정이 만들어졌어요<span class="en">Housekeeping account created</span>',
+      '<p class="notice" style="text-align:left"><b>' + safeName + '</b><br>'
+      + '아이디 / ID: <b>' + escapeHtml(r.id) + '</b><br>'
+      + '임시 비밀번호 / Temporary password: <b>' + escapeHtml(r.password) + '</b></p>'
+      + '<p class="notice" style="text-align:left">이 비밀번호는 지금 한 번만 보여요. 메이드에게 직접 전달해 주세요. 첫 로그인 때 새 비밀번호로 바꾸게 됩니다.'
+      + '<span class="en">This password is shown only once. Give it to the maid in person. They must change it at first sign-in.</span></p>');
+    return;
+  }
+  const code = (r && r.code) || 'FAILED';
+  let why;
+  if (code === 'NO_SESSION') why = '정비앱에 먼저 로그인해 주세요. 로그인한 뒤 아래 \'다시 시도\'를 누르면 됩니다.<span class="en">Sign in to the housekeeping app first, then tap Retry.</span>';
+  else if (code === 'FORBIDDEN') why = '이 계정은 메이드 계정을 만들 권한이 없어요. 점장·부점장·매니저에게 요청해 주세요.<span class="en">This account cannot create maid accounts. Ask a manager.</span>';
+  else why = escapeHtml((r && r.error) || '알 수 없는 오류') + '<span class="en">Could not create the housekeeping account.</span>';
+  openDetailModal('정비앱 계정은 아직 만들지 못했어요<span class="en">Housekeeping account not created yet</span>',
+    '<p class="notice" style="text-align:left"><b>' + safeName + '</b> — 출근 명단에는 추가되었어요.<span class="en">Added to the attendance list.</span></p>'
+    + '<p class="notice" style="text-align:left">' + why + '</p>'
+    + '<button class="btn" id="hk-retry" type="button">다시 시도<span class="en">Retry</span></button>');
+  const btn = $('#hk-retry');
+  if (btn) btn.onclick = () => { closeDetailModal(); provisionHkAccount(name); };
 }
 
 async function maidRowAction(act, maidId, name) {
