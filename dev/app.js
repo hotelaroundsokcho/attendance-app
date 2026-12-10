@@ -809,9 +809,9 @@ async function addMaid() {
 }
 
 /* 정비앱(DEV) 계정 자동 생성 + 결과 안내. 임시 비밀번호는 이 창에서 한 번만 보인다. */
-async function provisionHkAccount(name) {
+async function provisionHkAccount(name, typedId) {
   if (!window.HKPROV) return;
-  const r = await window.HKPROV.provision(name);
+  const r = await window.HKPROV.provision(name, typedId ? { id: typedId } : undefined);
   const safeName = escapeHtml(name);
   if (r && r.ok) {
     openDetailModal('정비앱 계정이 만들어졌어요<span class="en">Housekeeping account created</span>',
@@ -823,6 +823,15 @@ async function provisionHkAccount(name) {
     return;
   }
   const code = (r && r.code) || 'FAILED';
+  if (code === 'NEED_ID' || code === 'BAD_ID') {
+    openDetailModal('정비앱 아이디를 적어 주세요<span class="en">Type a housekeeping ID</span>',
+      '<p class="notice" style="text-align:left"><b>' + safeName + '</b> — ' + escapeHtml((r && r.error) || '') + '</p>'
+      + '<input type="text" id="hk-id-input" autocomplete="off" autocapitalize="none" maxlength="20" placeholder="예: erica01 / e.g. erica01">'
+      + '<button class="btn" id="hk-id-go" type="button" style="margin-top:14px">만들기<span class="en">Create</span></button>');
+    const go = $('#hk-id-go');
+    if (go) go.onclick = () => { const v = ($('#hk-id-input').value || '').trim(); closeDetailModal(); provisionHkAccount(name, v); };
+    return;
+  }
   let why;
   if (code === 'NO_SESSION') why = '정비앱에 먼저 로그인해 주세요. 로그인한 뒤 아래 \'다시 시도\'를 누르면 됩니다.<span class="en">Sign in to the housekeeping app first, then tap Retry.</span>';
   else if (code === 'FORBIDDEN') why = '이 계정은 메이드 계정을 만들 권한이 없어요. 점장·부점장·매니저에게 요청해 주세요.<span class="en">This account cannot create maid accounts. Ask a manager.</span>';
