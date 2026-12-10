@@ -692,33 +692,110 @@ async function searchCalDate() {
 /* ---------------------------------------------------------
  * 8. 관리자: 메이드 관리
  * --------------------------------------------------------- */
+const PURGE_MIN_DAYS = 30; // 서버(PURGE_MIN_DAYS)와 같은 값. 서버가 다시 검사한다.
+
+function removedAtMs(v) {
+  const s = String(v || '').trim();
+  if (!s) return NaN;
+  return Date.parse(s.replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? '' : '+09:00'));
+}
+function purgeDaysLeft(deletedAt) {
+  const ms = removedAtMs(deletedAt);
+  if (isNaN(ms)) return null;
+  return Math.max(0, Math.ceil(PURGE_MIN_DAYS - (Date.now() - ms) / 86400000));
+}
+
+function showMaidPane(which) {
+  const gone = which === 'gone';
+  $('#pane-active').style.display = gone ? 'none' : '';
+  $('#pane-gone').style.display = gone ? '' : 'none';
+  $('#btn-bulk-del-maid').style.display = gone ? 'none' : '';
+  $('#mtab-active').setAttribute('aria-pressed', gone ? 'false' : 'true');
+  $('#mtab-gone').setAttribute('aria-pressed', gone ? 'true' : 'false');
+  $('#mtab-active').style.cssText = gone ? 'background:#ECE9F8;color:#4A4580' : '';
+  $('#mtab-gone').style.cssText = gone ? '' : 'background:#ECE9F8;color:#4A4580';
+}
+
 async function loadMaids() {
   const data = await adminApi({ action: 'adminGetMaidList' }, { msg: '메이드 명단 불러오는 중... Loading maids...' });
   if (!data) return;
   if (apiFail(data)) return;
+  const all = data.maids || [];
+  const act = all.filter(m => m.status === 'active');
+  const gone = all.filter(m => m.status !== 'active');
+  $('#active-count').textContent = '(' + act.length + ')';
+  $('#gone-count').textContent = '(' + gone.length + ')';
+
   const body = $('#tbl-maids tbody');
   body.innerHTML = '';
-  (data.maids || []).forEach(m => {
-    const active = m.status === 'active';
-    const statusPill = active
-      ? '<span class="pill y">활동중/Active</span>' + (m.hasPin ? '' : ' <span class="pill gray">PIN 미등록/No PIN</span>')
-      : '<span class="pill gray">삭제됨/Removed</span>';
-    const actions = active
-      ? '<div class="row-actions">'
+  act.forEach(m => {
+    const statusPill = '<span class="pill y">활동중/Active</span>' + (m.hasPin ? '' : ' <span class="pill gray">PIN 미등록/No PIN</span>');
+    const actions = '<div class="row-actions">'
       + '<button class="btn small" data-act="rename" data-id="' + m.maidId + '" data-name="' + escapeHtml(m.name) + '">이름변경<span class="en">Rename</span></button>'
       + '<button class="btn small" data-act="pinreset" data-id="' + m.maidId + '" data-name="' + escapeHtml(m.name) + '">PIN초기화<span class="en">Reset PIN</span></button>'
       + '<button class="btn small danger" data-act="del" data-id="' + m.maidId + '" data-name="' + escapeHtml(m.name) + '">삭제<span class="en">Remove</span></button>'
-      + '</div>'
-      : '';
-    const chk = active
-      ? '<input type="checkbox" class="maid-chk" data-id="' + m.maidId + '" data-name="' + escapeHtml(m.name) + '">'
-      : '';
+      + '</div>';
+    const chk = '<input type="checkbox" class="maid-chk" data-id="' + m.maidId + '" data-name="' + escapeHtml(m.name) + '">';
     const tr = document.createElement('tr');
     tr.innerHTML = '<td>' + chk + '</td><td>' + escapeHtml(m.name) + '</td><td>' + statusPill + '</td><td>' + actions + '</td>';
     body.appendChild(tr);
   });
-  if (!(data.maids || []).length) {
-    body.innerHTML = '<tr><td colspan="4" class="notice">등록된 메이드가 없습니다. / No maids registered.</td></tr>';
+  if (!act.length) {
+    body.innerHTML = '<tr><td colspan="4" class="notice">근무 중인 메이드가 없습니다. / No active maids.</td></tr>';
+  }
+
+  const gbody = $('#tbl-gone tbody');
+  gbody.innerHTML = '';
+  // 최근 퇴사자가 위로
+  gone.sort((x, y) => (removedAtMs(y.deletedAt) || 0) - (removedAtMs(x.deletedAt) || 0));
+  gone.forEach(m => {
+    const left = purgeDaysLeft(m.deletedAt);
+    const dateTxt = isNaN(removedAtMs(m.deletedAt)) ? '<span class="pill gray">날짜 없음/No date</span>' : escapeHtml(String(m.deletedAt).slice(0, 10));
+    let purgeBtn;
+    if (left === null) purgeBtn = '<button class="btn small danger" disabled>완전삭제<span class="en">Purge</span></button>';
+    else if (left > 0) purgeBtn = '<button class="btn small danger" disabled>' + left + '일 후<span class="en">in ' + left + 'd</span></button>';
+    else purgeBtn = '<button class="btn small danger" data-act="purge" data-id="' + m.maidId + '" data-name="' + escapeHtml(m.name) + '">완전삭제<span class="en">Purge</span></button>';
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td>' + escapeHtml(m.name) + '</td><td>' + dateTxt + '</td><td><div class="row-actions">'
+      + '<button class="btn small" data-act="restore" data-id="' + m.maidId + '" data-name="' + escapeHtml(m.name) + '">복직<span class="en">Restore</span></button>'
+      + purgeBtn + '</div></td>';
+    gbody.appendChild(tr);
+  });
+  if (!gone.length) {
+    gbody.innerHTML = '<tr><td colspan="3" class="notice">퇴사자가 없습니다. / No departed maids.</td></tr>';
+  }
+}
+
+async function goneRowAction(act, maidId, name) {
+  if (act === 'restore') {
+    if (!confirm('[' + name + '] 메이드를 복직시킬까요? PIN·폰 등록은 비워지고 본인이 다시 등록해야 합니다.\nRestore [' + name + ']? Their PIN and phone registration are cleared.')) return;
+    const data = await adminApi({ action: 'adminRestoreMaid', maidId }, { msg: '복직 처리 중... Restoring...' });
+    if (!data) return;
+    if (data.success === false && data.error === 'NAME_EXISTS') { toast('같은 이름의 근무 중 메이드가 이미 있어요. 이름을 먼저 바꿔 주세요. / An active maid with the same name exists.'); return; }
+    if (apiFail(data)) return;
+    toast('복직 처리되었습니다. / Restored.');
+    loadMaids();
+  } else if (act === 'purge') {
+    if (!confirm('[' + name + '] 메이드를 완전삭제할까요?\n- 명단에서 지워지고 되돌릴 수 없어요.\n- 출근 기록은 남지만 이름은 \'퇴사자-번호\'로 바뀝니다.\n- 삭제 직전에 백업 탭이 자동으로 만들어집니다.\nPermanently remove [' + name + ']? This cannot be undone. Attendance records stay with the name anonymized.')) return;
+    const typed = prompt('확인을 위해 이름을 그대로 입력해 주세요: ' + name + '\nType the name to confirm: ' + name);
+    if (typed == null) return;
+    if (String(typed).trim() !== String(name).trim()) { toast('이름이 달라서 취소했어요. / Name did not match. Cancelled.'); return; }
+    const data = await adminApi({ action: 'adminPurgeMaid', maidId }, { msg: '완전삭제 중... Purging...' });
+    if (!data) return;
+    if (data.success === false) {
+      const map = {
+        MASTER_ONLY: '완전삭제는 마스터 계정만 할 수 있어요. / Master account only.',
+        TOO_EARLY: '아직 1개월이 지나지 않았어요 (' + (data.daysLeft || '?') + '일 남음). / Not yet 1 month.',
+        NO_DELETED_DATE: '퇴사일이 기록되어 있지 않아 삭제할 수 없어요. / No removal date recorded.',
+        NOT_REMOVED: '퇴사 처리된 메이드가 아니에요. / Not a removed maid.',
+        MAID_NOT_FOUND: '이미 삭제되었거나 찾을 수 없어요. / Maid not found.'
+      };
+      toast(map[data.error] || ('완전삭제에 실패했어요 (' + data.error + '). / Purge failed.'));
+      loadMaids();
+      return;
+    }
+    toast('완전삭제했어요. 출근 기록 ' + (data.attendanceRows || 0) + '건은 \'' + data.anonName + '\'로 보존됩니다. / Purged.');
+    loadMaids();
   }
 }
 
@@ -818,6 +895,44 @@ async function addMaid() {
   $('#new-maid-name').value = '';
   toast('메이드가 추가되었습니다. / Maid added.');
   loadMaids();
+  // 정비앱 계정도 같이 만든다 (실패해도 출근 명단 추가는 이미 끝났다. 결과 창에서 다시 시도할 수 있다)
+  await provisionHkAccount(name);
+}
+
+/* 정비앱 계정 자동 생성 + 결과 안내. 임시 비밀번호는 이 창에서 한 번만 보인다. */
+async function provisionHkAccount(name, typedId) {
+  if (!window.HKPROV) return;
+  const r = await window.HKPROV.provision(name, typedId ? { id: typedId } : undefined);
+  const safeName = escapeHtml(name);
+  if (r && r.ok) {
+    openDetailModal('정비앱 계정이 만들어졌어요<span class="en">Housekeeping account created</span>',
+      '<p class="notice" style="text-align:left"><b>' + safeName + '</b><br>'
+      + '아이디 / ID: <b>' + escapeHtml(r.id) + '</b><br>'
+      + '임시 비밀번호 / Temporary password: <b>' + escapeHtml(r.password) + '</b></p>'
+      + '<p class="notice" style="text-align:left">이 비밀번호는 지금 한 번만 보여요. 메이드에게 직접 전달해 주세요. 첫 로그인 때 새 비밀번호로 바꾸게 됩니다.'
+      + '<span class="en">This password is shown only once. Give it to the maid in person. They must change it at first sign-in.</span></p>');
+    return;
+  }
+  const code = (r && r.code) || 'FAILED';
+  if (code === 'NEED_ID' || code === 'BAD_ID') {
+    openDetailModal('정비앱 아이디를 적어 주세요<span class="en">Type a housekeeping ID</span>',
+      '<p class="notice" style="text-align:left"><b>' + safeName + '</b> — ' + escapeHtml((r && r.error) || '') + '</p>'
+      + '<input type="text" id="hk-id-input" autocomplete="off" autocapitalize="none" maxlength="20" placeholder="예: erica01 / e.g. erica01">'
+      + '<button class="btn" id="hk-id-go" type="button" style="margin-top:14px">만들기<span class="en">Create</span></button>');
+    const go = $('#hk-id-go');
+    if (go) go.onclick = () => { const v = ($('#hk-id-input').value || '').trim(); closeDetailModal(); provisionHkAccount(name, v); };
+    return;
+  }
+  let why;
+  if (code === 'NO_SESSION') why = '정비앱에 먼저 로그인해 주세요. 로그인한 뒤 아래 \'다시 시도\'를 누르면 됩니다.<span class="en">Sign in to the housekeeping app first, then tap Retry.</span>';
+  else if (code === 'FORBIDDEN') why = '이 계정은 메이드 계정을 만들 권한이 없어요. 점장·부점장·매니저에게 요청해 주세요.<span class="en">This account cannot create maid accounts. Ask a manager.</span>';
+  else why = escapeHtml((r && r.error) || '알 수 없는 오류') + '<span class="en">Could not create the housekeeping account.</span>';
+  openDetailModal('정비앱 계정은 아직 만들지 못했어요<span class="en">Housekeeping account not created yet</span>',
+    '<p class="notice" style="text-align:left"><b>' + safeName + '</b> — 출근 명단에는 추가되었어요.<span class="en">Added to the attendance list.</span></p>'
+    + '<p class="notice" style="text-align:left">' + why + '</p>'
+    + '<button class="btn" id="hk-retry" type="button">다시 시도<span class="en">Retry</span></button>');
+  const btn = $('#hk-retry');
+  if (btn) btn.onclick = () => { closeDetailModal(); provisionHkAccount(name); };
 }
 
 async function maidRowAction(act, maidId, name) {
@@ -1115,6 +1230,13 @@ $('#btn-add-maid').addEventListener('click', addMaid);
 $('#new-maid-name').addEventListener('keydown', e => { if (e.key === 'Enter') addMaid(); });
 $('#btn-bulk-add-maid').addEventListener('click', bulkAddMaids);
 $('#btn-bulk-del-maid').addEventListener('click', bulkDeleteMaids);
+$('#mtab-active').addEventListener('click', () => showMaidPane('active'));
+$('#mtab-gone').addEventListener('click', () => showMaidPane('gone'));
+$('#tbl-gone').addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]');
+  if (!b || b.disabled) return;
+  goneRowAction(b.dataset.act, b.dataset.id, b.dataset.name);
+});
 $('#tbl-maids').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
